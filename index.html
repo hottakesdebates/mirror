@@ -116,12 +116,12 @@ function savedCity() { try { return localStorage.getItem('city'); } catch (e) { 
 if (['0', '90', '-90'].indexOf(params.get('rotate')) >= 0) ROTATE = Number(params.get('rotate'));
 if (params.has('status')) SHOW_STATUS = params.get('status') !== '0';
 
-var statusParts = { camera: 'camera: starting', model: 'hand model: waiting', gesture: '', weather: '' };
+var statusParts = { camera: 'camera: starting', model: 'hand model: waiting', gesture: '', weather: 'weather: loading' };
 function setStatus(key, text) {
   if (statusParts[key] === text) return;
   statusParts[key] = text;
   if (!SHOW_STATUS) return;
-  $('status').textContent = [statusParts.camera, statusParts.model, statusParts.gesture, statusParts.weather]
+  $('status').textContent = [statusParts.weather, statusParts.camera, statusParts.model, statusParts.gesture]
     .filter(Boolean).join('  |  ');
 }
 function errText(e) { return ((e && e.name ? e.name + ': ' : '') + (e && e.message ? e.message : String(e))).slice(0, 160); }
@@ -134,11 +134,14 @@ function layout() {
   var s = $('stage').style;
   s.width = sw + 'px';
   s.height = sh + 'px';
+  s.left = w / 2 + 'px';
+  s.top = h / 2 + 'px';
   s.transform = 'translate(-50%, -50%) rotate(' + ROTATE + 'deg)';
   s.setProperty('--u', (Math.min(sw, sh) / 100) + 'px');
   $('stage').className = (sh > sw ? 'portrait' : 'landscape') + (SHOW_STATUS ? ' debug' : '');
 }
 window.addEventListener('resize', layout);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', layout);
 window.addEventListener('orientationchange', function () { setTimeout(layout, 100); setTimeout(layout, 600); });
 
 /* ===================== VIEWS ===================== */
@@ -198,6 +201,7 @@ var weatherTimer, weatherRun = 0, weatherAt = 0;
 function loadWeather() {
   clearTimeout(weatherTimer);
   var run = ++weatherRun, city = CITIES[CITY];
+  if (!weatherAt) setStatus('weather', 'weather: loading');
   var ctl = new AbortController();
   var limit = setTimeout(function () { ctl.abort(); }, 20000);
   var url = 'https://api.open-meteo.com/v1/forecast?latitude=' + city.lat + '&longitude=' + city.lon +
@@ -228,7 +232,7 @@ function loadWeather() {
     if (run !== weatherRun) return;
     if (!weatherAt) $('cond').textContent = 'Weather unavailable';
     setStatus('weather', 'weather: ' + errText(e) + ', retrying');
-    weatherTimer = setTimeout(loadWeather, 60000);
+    weatherTimer = setTimeout(loadWeather, weatherAt ? 60000 : 10000);
   }).then(function () { clearTimeout(limit); });
 }
 function setCity(key) {
@@ -357,13 +361,14 @@ function classify(hand) {
   function d(a, b) {
     return Math.hypot(k[a].x - k[b].x, k[a].y - k[b].y, (k[a].z || 0) - (k[b].z || 0));
   }
-  var code = [[6, 8], [10, 12], [14, 16], [18, 20]].map(function (f) {   // index, middle, ring, little
-    var r = d(0, f[1]) / d(0, f[0]);
-    return r > 1.15 ? 'S' : r < 1.0 ? 'C' : '?';                          // straight, curled, unclear
-  }).join('');
-  if (code === 'SSSS') return 'palm';
-  if (code === 'CCCC') return 'fist';
-  if (code === 'SSCC') return 'peace';
+  var r = [[6, 8], [10, 12], [14, 16], [18, 20]].map(function (f) {      // index, middle, ring, little
+    return d(0, f[1]) / d(0, f[0]);                                       // above 1.15 straight, below 1 curled
+  });
+  if (Math.min.apply(null, r) > 1.15) return 'palm';
+  if (Math.max.apply(null, r) < 1.0) return 'fist';
+  // In a relaxed peace sign the ring and little fingers are often only half folded.
+  var up = Math.min(r[0], r[1]), down = Math.max(r[2], r[3]);
+  if (up > 1.15 && down < 1.1 && up - down > 0.15) return 'peace';
   return null;
 }
 
